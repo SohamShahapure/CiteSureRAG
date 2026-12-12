@@ -5,8 +5,10 @@ Hugging Face repos), so scores match the PyTorch versions; `scripts/snapshot_ret
 The packages need about 330 MB instead of 1.1 GB (no PyTorch), which is what lets the API fit in a Vercel
 function. Memory: about 840 MB by default (PyTorch peaked near 900 MB), or about 315 MB with ORT_LOW_MEMORY=1.
 
-Model files come from MODEL_DIR when it holds them (`python -m app.onnx_models download` fills it; the Vercel
-build does this), otherwise from the Hugging Face cache.
+Model files come from MODEL_DIR when it holds them (`python -m app.onnx_models download` fills it; the Docker
+image does this), otherwise from the Hugging Face cache, downloading them the first time. On Vercel the models
+are not bundled (with them the function was 257 MB against a 225 MB limit): each cold start downloads them
+(226 MB) into /tmp, the only writable folder there.
 """
 from __future__ import annotations
 
@@ -16,6 +18,9 @@ import pathlib
 import sys
 
 import numpy as np
+
+if os.getenv("VERCEL") and not os.getenv("HF_HOME"):
+    os.environ["HF_HOME"] = "/tmp/huggingface"  # set before huggingface_hub is imported (it reads it once)
 
 FILES = ("onnx/model.onnx", "tokenizer.json")
 MAX_TOKENS = 512  # both models were trained with 512-token inputs

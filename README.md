@@ -259,8 +259,9 @@ on any container host (Cloud Run, Render, Fly, a small VPS). On a 512 MB host ad
 
 The repository becomes **two Vercel projects**: the API (repository root, Python) and the website (`web/`,
 Next.js). `pyproject.toml` already tells Vercel what to run (`[tool.vercel] entrypoint = "app.api:app"`) and
-what to build first (`scripts/vercel_build.py`: copies the two ONNX models into `models/` and builds the index
-from the committed MedlinePlus text). The function bundle is about 390 MB, under Vercel's 500 MB Python limit.
+what to build first (`scripts/vercel_build.py`: builds the index from the committed MedlinePlus text). Vercel
+caps the function at 225 MB and the two models alone are 226 MB, so they are not bundled: each cold start
+downloads them from Hugging Face into `/tmp`. The bundle is about 30 MB.
 
 **1. The API**
 
