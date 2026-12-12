@@ -1,0 +1,17 @@
+.env
+.venv
+.cache
+.git
+.pytest_cache
+.ruff_cache
+__pycache__
+data/raw
+data/chroma
+data/*_bm25.pkl
+data/*_chunks.json
+evals
+tests
+scripts
+web
+feedback.jsonl
+*.md

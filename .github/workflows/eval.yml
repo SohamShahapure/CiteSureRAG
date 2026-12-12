@@ -1,0 +1,58 @@
+name: eval
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-retrieval-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      LLM_MODE: fake
+      HF_HUB_DISABLE_XET: "1"
+      HAS_KEY: ${{ secrets.AICREDITS_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check app evals tests scripts
+      - name: Unit tests (no models, no key)
+        run: uv run pytest -q -m "not integration and not llm"
+      - name: Cache HF models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('app/config.py') }}
+      - name: Build chunks + indexes from committed docs
+        run: |
+          uv run python -m app.ingest.chunk
+          uv run python -m app.index
+      - name: API integration tests (real models, fake LLM)
+        run: uv run pytest -q -m integration
+      - name: Test set is valid
+        run: |
+          uv run python -m evals.validate_testset
+          uv run python -m evals.validate_testset evals/lay_testset.jsonl
+      - name: Retrieval gate (free)
+        run: uv run python -m evals.run --config hybrid_rerank --split dev --retrieval-only --fail-under recall5=0.9,mrr=0.8
+      - name: Everyday-words retrieval gate (free, without the rewrite)
+        run: uv run python -m evals.run --testset lay --split all --retrieval-only --rewrite off --fail-under recall5=0.8
+      - name: Live smoke eval (only when the secret exists; costs about Rs 2)
+        if: ${{ env.HAS_KEY == 'true' }}
+        env:
+          LLM_MODE: live
+          AICREDITS_API_KEY: ${{ secrets.AICREDITS_API_KEY }}
+          GATE_THRESHOLD: ${{ vars.GATE_THRESHOLD || '0.0' }}
+        run: uv run python -m evals.run --config hybrid_rerank --subset smoke --fail-under faithful=0.85,trap_refusal=0.8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: evals/results/

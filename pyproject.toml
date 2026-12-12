@@ -1,0 +1,47 @@
+[project]
+name = "citesure"
+version = "0.1.0"
+description = "CiteSure: a health Q&A assistant that cites every claim and measures its own accuracy"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "python-dotenv>=1.0",
+    "openai>=1.40",
+    "chromadb>=0.5",
+    "sentence-transformers>=3.0",
+    "torch>=2.3",
+    "rank-bm25>=0.2.2",
+    "httpx>=0.27",
+    "rapidfuzz>=3.9",
+    "beautifulsoup4>=4.12",
+    "slowapi>=0.1.9",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.5", "scikit-learn>=1.4"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: needs built local index / downloaded models",
+    "llm: calls aicredits.in (costs money)",
+]
+addopts = "-m 'not llm'"
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "BLE"]
+ignore = ["SIM115", "E501"]
