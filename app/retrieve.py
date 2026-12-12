@@ -1,12 +1,18 @@
-"""Vector search, BM25, reciprocal-rank fusion and cross-encoder reranking."""
+"""Vector search, BM25, reciprocal-rank fusion and cross-encoder reranking.
+
+The vectors are a small NumPy file (570 sections x 384 numbers, under 1 MB), searched exactly with one matrix
+product: at this size that is instant, and it needs no vector database. BM25 is built in memory at load time.
+"""
 from __future__ import annotations
 
 import json
-import pickle
 from collections import defaultdict
 from functools import cached_property
 
-from app.index import CHROMA_PATH, DATA, tokenize
+import numpy as np
+
+from app.index import DATA, tokenize
+from app.onnx_models import CrossEncoder, Embedder, sigmoid
 
 BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
@@ -25,32 +31,29 @@ class Retriever:
     def __init__(self, embed_model: str, rerank_model: str):
         self.embed_model_name = embed_model
         self.rerank_model_name = rerank_model
-        self._cols: dict = {}
+        self._vectors: dict = {}
         self._bm25: dict = {}
         self._chunks: dict = {}
 
     @cached_property
-    def embedder(self):
-        from sentence_transformers import SentenceTransformer
-        return SentenceTransformer(self.embed_model_name)
+    def embedder(self) -> Embedder:
+        return Embedder(self.embed_model_name)
 
     @cached_property
-    def reranker(self):
-        from sentence_transformers import CrossEncoder
+    def reranker(self) -> CrossEncoder:
         return CrossEncoder(self.rerank_model_name)
 
-    @cached_property
-    def _client(self):
-        import chromadb
-        return chromadb.PersistentClient(path=CHROMA_PATH)
-
     def _load(self, collection: str):
-        if collection not in self._cols:
-            self._cols[collection] = self._client.get_collection(collection)
-            with open(DATA / f"{collection}_bm25.pkl", "rb") as f:
-                self._bm25[collection] = pickle.load(f)
+        if collection not in self._chunks:
+            from rank_bm25 import BM25Okapi
+
             with open(DATA / f"{collection}_chunks.json", encoding="utf-8") as f:
-                self._chunks[collection] = json.load(f)
+                chunks = json.load(f)
+            vec = np.load(DATA / f"{collection}_vectors.npz")
+            ids = [str(i) for i in vec["ids"]]
+            self._vectors[collection] = (vec["vectors"], ids)
+            self._bm25[collection] = {"bm25": BM25Okapi([tokenize(chunks[i]["text"]) for i in ids]), "ids": ids}
+            self._chunks[collection] = chunks
 
     def chunk(self, collection: str, cid: str) -> dict:
         self._load(collection)
@@ -58,8 +61,10 @@ class Retriever:
 
     def vector_search(self, collection: str, q: str, k: int = 20) -> list[str]:
         self._load(collection)
-        qe = self.embedder.encode(BGE_QUERY_PREFIX + q, normalize_embeddings=True).tolist()
-        return self._cols[collection].query(query_embeddings=[qe], n_results=k)["ids"][0]
+        vectors, ids = self._vectors[collection]
+        sims = vectors @ self.embedder.encode([BGE_QUERY_PREFIX + q])[0]  # cosine: both sides are normalized
+        top = np.argsort(-sims, kind="stable")[:k]
+        return [ids[i] for i in top]
 
     def bm25_search(self, collection: str, q: str, k: int = 20) -> list[str]:
         self._load(collection)
@@ -71,11 +76,9 @@ class Retriever:
     def rerank(self, q: str, chunks: list[dict], top_n: int = 5) -> list[dict]:
         if not chunks:
             return []
-        # Always ask for raw logits, then apply the sigmoid ourselves: library defaults differ by version and
-        # model, and the refusal gate threshold must mean the same thing everywhere.
-        import torch
-        logits = self.reranker.predict([(q, c["text"]) for c in chunks], activation_fn=torch.nn.Identity())
-        scores = [_sigmoid(float(x)) for x in logits]
+        # Raw logits, then the sigmoid applied here once, so the refusal gate threshold means the same thing
+        # whatever library runs the model.
+        scores = [sigmoid(x) for x in self.reranker.logits([(q, c["text"]) for c in chunks])]
         ranked = sorted(zip(chunks, scores, strict=True), key=lambda x: x[1], reverse=True)
         return distinct([{**c, "rerank_score": s} for c, s in ranked], top_n)
 
@@ -132,8 +135,3 @@ def distinct(ranked: list[dict], top_n: int, max_overlap: float = 0.8) -> list[d
         if len(kept) == top_n:
             break
     return [c for c, _ in kept]
-
-
-def _sigmoid(x: float) -> float:
-    import math
-    return 1.0 / (1.0 + math.exp(-x))

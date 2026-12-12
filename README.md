@@ -30,14 +30,15 @@ bge-small (vector)┴─► RRF fusion ─► top 20 ─► cross-encoder rerank
 | Part | Choice |
 |---|---|
 | Data | MedlinePlus health topic XML → 130 topics → 570 chunks, one per heading section |
-| Retrieval | Chroma (cosine) + BM25, fused with reciprocal rank fusion (k=60) |
+| Retrieval | Exact cosine search over a NumPy vector file (570 × 384, under 1 MB) + BM25, fused with reciprocal rank fusion (k=60) |
 | Everyday words | The generator model rewrites each question once in MedlinePlus wording; both wordings are searched (`app/rewrite.py`, about ₹0.006 a question) |
-| Rerank | `cross-encoder/ms-marco-MiniLM-L-6-v2` on CPU, about 0.6 s for 20 candidates; near-identical sections are dropped so the 5 sources differ |
+| Models runtime | Both models run on ONNX Runtime (official full-precision exports), no PyTorch: the Python environment is 193 MB instead of 1.1 GB |
+| Rerank | `cross-encoder/ms-marco-MiniLM-L-6-v2` on CPU, about 0.6 s for 20 candidates on an idle laptop; near-identical sections are dropped so the 5 sources differ |
 | Generation | Any OpenAI-compatible model through [aicredits.in](https://aicredits.in) (default `openai/gpt-6-luna`) |
 | Judge | A model from a different maker (default `anthropic/claude-haiku-5.5`), temperature 0, JSON output |
 | API | FastAPI with Server-Sent Events streaming, a rate limit, input limits, a feedback endpoint |
 | UI | Next.js 16 static export with React 19: a home page with a results dashboard, and an answer page (streaming answers, numbered citations, scored sources, a clear refusal view, feedback) |
-| Ops | Dockerfile (Hugging Face Spaces style), GitHub Actions eval gate |
+| Ops | Deploys to Vercel (API and site as two projects), Dockerfile for any container host, GitHub Actions eval gate |
 
 ## Results
 
@@ -189,7 +190,7 @@ cp .env.example .env
 uv run python -m app.ingest.fetch      # download the MedlinePlus XML (~30 MB), cached afterwards
 uv run python -m app.ingest.extract    # -> data/processed/docs.jsonl (130 topics)
 uv run python -m app.ingest.chunk      # -> fixed and heading chunks
-uv run python -m app.index             # -> Chroma + BM25 indexes (downloads the embedding model)
+uv run python -m app.index             # -> sections + vector file (downloads the ONNX models once)
 
 uv run pytest                          # unit + API integration tests (no key)
 uv run uvicorn app.api:app --port 8000 # API at http://localhost:8000  (restart it after re-indexing)
@@ -251,16 +252,64 @@ docker build -t citesure .
 docker run -p 7860:7860 -e LLM_MODE=live -e AICREDITS_API_KEY=sk-... -e FRONTEND_ORIGIN=http://localhost:3000 citesure
 ```
 
-The image builds the indexes and bakes both models in at build time, then runs with `HF_HUB_OFFLINE=1`.
+The image builds the index and bakes both models in at build time, then runs with `HF_HUB_OFFLINE=1`. It works
+on any container host (Cloud Run, Render, Fly, a small VPS). On a 512 MB host add `-e ORT_LOW_MEMORY=1`.
+
+### Deploy on Vercel (API and website, free Hobby plan)
+
+The repository becomes **two Vercel projects**: the API (repository root, Python) and the website (`web/`,
+Next.js). `pyproject.toml` already tells Vercel what to run (`[tool.vercel] entrypoint = "app.api:app"`) and
+what to build first (`scripts/vercel_build.py`: copies the two ONNX models into `models/` and builds the index
+from the committed MedlinePlus text). The function bundle is about 390 MB, under Vercel's 500 MB Python limit.
+
+**1. The API**
+
+1. Push the repository to GitHub. On vercel.com: **Add New → Project**, import it.
+2. Root Directory: the repository root. Framework Preset: **FastAPI** (pick it if it isn't detected).
+3. Environment Variables:
+
+   | Name | Value |
+   |---|---|
+   | `AICREDITS_API_KEY` | your key (Vercel stores it encrypted; it never goes into git) |
+   | `LLM_MODE` | `live` |
+   | `FRONTEND_ORIGIN` | the website's address from step 2, e.g. `https://citesure.vercel.app` |
+   | `TRUST_PROXY_HEADERS` | `1` (so the rate limit sees each visitor, not Vercel's proxy) |
+   | `FEEDBACK_PATH` | `/tmp/feedback.jsonl` (Vercel can only write there, and doesn't keep it) |
+
+4. Deploy, then open `https://<api-project>.vercel.app/health`. It should show `"llm_mode":"live"`.
+
+**2. The website**
+
+1. **Add New → Project** again, the same repository. Root Directory: `web`. Next.js is detected.
+2. Environment Variables: `NEXT_PUBLIC_API_URL` = the API's address from step 1, `NEXT_PUBLIC_SITE_URL` = this
+   project's own address, and optionally `NEXT_PUBLIC_REPO_URL`. Leave `NEXT_PUBLIC_BASE_PATH` empty.
+3. Deploy. If the site's final address differs from what you put in `FRONTEND_ORIGIN`, update that on the API
+   project and redeploy it.
+
+**Before you share the link:** set a spending limit on the aicredits key. The per-visitor rate limit lives in
+each running copy's memory, so it slows abuse down but doesn't cap the total. When the key's limit is reached,
+the site says the demo's budget is used up instead of breaking.
+
+What to expect on Vercel: after a quiet spell the first question waits a few extra seconds while the models
+load; the feedback log is not kept between visits.
 
 ## Engineering notes
 
+- **PyTorch → ONNX Runtime, proven equal before switching.** To fit free hosts and a Vercel function, both
+  models now run from their official full-precision ONNX exports, and Chroma became a NumPy file searched
+  exactly. `scripts/snapshot_retrieval.py` recorded what retrieval returned for all 143 test questions before
+  and after: the same top 5 sections in the same order for every question (one wording and two), the same
+  gate decision for every question, and a largest rerank-score change of 0.000001. Only places 15–20 of the
+  raw vector ranking moved, for 3 questions, and none of that reached the top 5, so every number in this
+  README still holds. The Python environment went from 1.1 GB to 193 MB. Memory is about 840 MB (PyTorch
+  peaked near 900 MB). ONNX Runtime's memory pool is the difference: `ORT_LOW_MEMORY=1` turns it off for about
+  315 MB, at 20–35% more time per question. Using every CPU thread was slower than 4, so it uses up to 4.
 - **One model thread.** The API first ran retrieval in FastAPI's thread pool and took about 2.2 s per
-  question, against 0.6 s in a script. Each new calling thread got its own PyTorch/OpenMP thread pool, and the
-  pools competed for the CPU. All model inference now runs on a single dedicated executor thread (0.65–0.77 s).
+  question, against 0.6 s in a script: each calling thread got its own math-library thread pool, and the pools
+  competed for the CPU. All model inference runs on a single dedicated executor thread.
 - **Rerank scores are normalized explicitly.** Libraries differ on whether a cross-encoder returns logits or
-  probabilities. The code always asks for logits and applies the sigmoid once, so the 0.65 gate means the
-  same thing on any version.
+  probabilities. The code takes the raw logit and applies the sigmoid once, so the 0.65 gate means the same
+  thing whatever runs the model. That is also why the ONNX switch kept every score.
 - **Errors keep CORS headers.** A retrieval failure returns a handled 503 instead of a bare 500, so the
   browser shows a real message instead of a CORS error.
 - **Everyday words, measured before shipped.** The rewrite runs once per question through the same cached LLM
@@ -273,7 +322,7 @@ The image builds the indexes and bakes both models in at build time, then runs w
   A section whose words overlap more than 80% with one already kept is skipped. The retrieval numbers above
   did not change.
 - **The reranker was changed from the plan.** The plan used `BAAI/bge-reranker-base` (1.1 GB). I switched
-  to `ms-marco-MiniLM-L-6-v2` (90 MB), which is much faster on a free CPU Space. Swap it with `RERANK_MODEL`
+  to `ms-marco-MiniLM-L-6-v2` (90 MB), which is much faster on a free CPU host. Swap it with `RERANK_MODEL`
   and re-run the evals to compare.
 
 ## Limitations

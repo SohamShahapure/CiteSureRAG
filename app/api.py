@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import pathlib
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -28,7 +29,8 @@ from app.retrieve import Retriever  # noqa: E402
 from app.rewrite import needs_rewrite, rewrite_question, top_score  # noqa: E402
 
 log = logging.getLogger("citesure")
-FEEDBACK = pathlib.Path("feedback.jsonl")
+# Vercel can only write to /tmp (and forgets it between instances): set FEEDBACK_PATH=/tmp/feedback.jsonl there.
+FEEDBACK = pathlib.Path(os.getenv("FEEDBACK_PATH", "feedback.jsonl"))
 state: dict = {}
 # All torch inference runs on ONE thread. Calling the models from many threadpool threads gives each
 # thread its own OpenMP pool; the pools fight over the CPU and retrieval got ~4x slower (2.2s vs 0.6s).
@@ -48,7 +50,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="CiteSure", lifespan=lifespan)
-limiter = Limiter(key_func=get_remote_address)
+def client_ip(request: Request) -> str:
+    """The visitor's address for the rate limit. Behind a proxy (Vercel, Render, Cloud Run) every request comes
+    from the proxy, so set TRUST_PROXY_HEADERS=1 there to use the address the proxy reports instead. Only do that
+    behind a proxy that sets the header itself: otherwise a client could send any address and dodge the limit."""
+    if os.getenv("TRUST_PROXY_HEADERS", "").strip() in ("1", "true"):
+        real = request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0]
+        if real.strip():
+            return real.strip()
+    return get_remote_address(request)
+
+
+limiter = Limiter(key_func=client_ip)
 app.state.limiter = limiter
 app.add_middleware(
     CORSMiddleware,
@@ -151,6 +164,9 @@ async def chat(request: Request, req: ChatReq):
 @app.post("/feedback")
 @limiter.limit("30/minute")
 def feedback(request: Request, req: FeedbackReq):
-    with open(FEEDBACK, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"ts": time.time(), **req.model_dump()}, ensure_ascii=False) + "\n")
+    try:
+        with open(FEEDBACK, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), **req.model_dump()}, ensure_ascii=False) + "\n")
+    except OSError:  # a read-only disk must not turn a thank-you into an error
+        log.warning("could not write feedback to %s", FEEDBACK, exc_info=True)
     return {"ok": True}

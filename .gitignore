@@ -6,8 +6,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 data/raw/
-data/chroma/
-data/*_bm25.pkl
+models/
+data/*_vectors.npz
+.vercel
 data/*_chunks.json
 evals/results/*.jsonl
 feedback.jsonl

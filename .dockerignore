@@ -6,8 +6,8 @@
 .ruff_cache
 __pycache__
 data/raw
-data/chroma
-data/*_bm25.pkl
+models
+data/*_vectors.npz
 data/*_chunks.json
 evals
 tests

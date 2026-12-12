@@ -51,6 +51,15 @@ def export(n: int = 30, seed: int = 7) -> None:
     print(f"wrote {len(sample)} rows to {OUT}")
 
 
+def cohen_kappa(pairs: list[tuple[int, int]]) -> float:
+    """Agreement beyond chance for two raters' 0/1 labels (NaN when chance agreement is already 1)."""
+    n = len(pairs)
+    po = sum(a == b for a, b in pairs) / n
+    pa, pb = sum(a for a, _ in pairs) / n, sum(b for _, b in pairs) / n
+    pe = pa * pb + (1 - pa) * (1 - pb)
+    return float("nan") if pe == 1 else (po - pe) / (1 - pe)
+
+
 def score() -> None:
     rows = list(csv.DictReader(open(OUT, encoding="utf-8-sig")))
     for metric in ("faithful", "correct"):
@@ -60,11 +69,7 @@ def score() -> None:
             print(f"{metric}: no labels yet")
             continue
         agree = sum(a == b for a, b in pairs) / len(pairs)
-        try:
-            from sklearn.metrics import cohen_kappa_score
-            kappa = cohen_kappa_score([a for a, _ in pairs], [b for _, b in pairs])
-        except Exception:  # noqa: BLE001  (kappa is undefined when one side is all 1s)
-            kappa = float("nan")
+        kappa = cohen_kappa(pairs)
         print(f"{metric}: n={len(pairs)} agreement={agree:.2f} kappa={kappa:.2f}")
         for r in rows:
             if r[f"my_{metric}"].strip() in ("0", "1") and int(r[f"my_{metric}"]) != int(r[f"judge_{metric}"]):

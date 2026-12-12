@@ -10,9 +10,10 @@ dependencies = [
     "pydantic-settings>=2.3",
     "python-dotenv>=1.0",
     "openai>=1.40",
-    "chromadb>=0.5",
-    "sentence-transformers>=3.0",
-    "torch>=2.3",
+    "onnxruntime>=1.18",
+    "tokenizers>=0.19",
+    "huggingface-hub>=0.23",
+    "numpy>=1.26",
     "rank-bm25>=0.2.2",
     "httpx>=0.27",
     "rapidfuzz>=3.9",
@@ -21,15 +22,14 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.0", "ruff>=0.5", "scikit-learn>=1.4"]
+dev = ["pytest>=8.0", "ruff>=0.5"]
 
-[tool.uv.sources]
-torch = { index = "pytorch-cpu" }
+# Vercel: the FastAPI app to serve, and the build step that fetches the models and builds the index.
+[tool.vercel]
+entrypoint = "app.api:app"
 
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
+[tool.vercel.scripts]
+build = "python scripts/vercel_build.py"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

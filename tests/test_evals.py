@@ -118,3 +118,14 @@ def test_harness_always_refuse_is_penalised(monkeypatch):
 def test_harness_broken_judge_never_passes(monkeypatch):
     s = _run(monkeypatch, "oracle", "broken")
     assert s["faithful"] is None and s["judge_errors"] == 1
+
+
+def test_cohen_kappa_matches_known_values():
+    import math
+
+    from evals.judge_agreement import cohen_kappa
+    assert cohen_kappa([(1, 1), (0, 0), (1, 1), (0, 0)]) == 1.0
+    # 2x2 table a=20 b=5 c=10 d=15 -> po=0.7, pe=0.5, kappa=0.4
+    pairs = [(1, 1)] * 20 + [(1, 0)] * 5 + [(0, 1)] * 10 + [(0, 0)] * 15
+    assert abs(cohen_kappa(pairs) - 0.4) < 1e-9
+    assert math.isnan(cohen_kappa([(1, 1), (1, 1)]))
