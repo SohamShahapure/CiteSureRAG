@@ -13,7 +13,8 @@ import random
 import time
 from collections.abc import Callable, Iterator
 
-CACHE = pathlib.Path(".cache/llm")
+# Saved replies, so re-running evals is free. On Vercel only /tmp is writable (and it is not kept).
+CACHE = pathlib.Path(os.getenv("LLM_CACHE_DIR") or ("/tmp/llm-cache" if os.getenv("VERCEL") else ".cache/llm"))
 RETRYABLE = {429, 500, 502, 504}  # per aicredits error docs; 400/401/402/403/503 are not retryable
 
 _fake: Callable[..., dict] | None = None
@@ -111,8 +112,11 @@ def complete(model: str, messages: list, temperature: float = 0.0, use_cache: bo
             }
             _add_cost(out["usage"])
             if use_cache:
-                CACHE.mkdir(parents=True, exist_ok=True)
-                f.write_text(json.dumps(out), encoding="utf-8")
+                try:
+                    CACHE.mkdir(parents=True, exist_ok=True)
+                    f.write_text(json.dumps(out), encoding="utf-8")
+                except OSError:  # a read-only disk must not throw away a reply that was already paid for
+                    pass
             return out
         except APIStatusError as e:
             if e.status_code == 402:

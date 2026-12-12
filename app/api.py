@@ -29,8 +29,8 @@ from app.retrieve import Retriever  # noqa: E402
 from app.rewrite import needs_rewrite, rewrite_question, top_score  # noqa: E402
 
 log = logging.getLogger("citesure")
-# Vercel can only write to /tmp (and forgets it between instances): set FEEDBACK_PATH=/tmp/feedback.jsonl there.
-FEEDBACK = pathlib.Path(os.getenv("FEEDBACK_PATH", "feedback.jsonl"))
+# Vercel can only write to /tmp (and forgets it between instances), so that is the default there.
+FEEDBACK = pathlib.Path(os.getenv("FEEDBACK_PATH") or ("/tmp/feedback.jsonl" if os.getenv("VERCEL") else "feedback.jsonl"))
 state: dict = {}
 # All torch inference runs on ONE thread. Calling the models from many threadpool threads gives each
 # thread its own OpenMP pool; the pools fight over the CPU and retrieval got ~4x slower (2.2s vs 0.6s).
