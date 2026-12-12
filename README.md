@@ -180,7 +180,7 @@ JSON must be recorded as judge errors, never as passes. `pytest` covers all thre
 
 ## Run it locally
 
-Needs Python 3.11, [uv](https://docs.astral.sh/uv/) and Node 20+. No API key is needed until Key Day: with
+Needs Python 3.12 (uv installs it for you), [uv](https://docs.astral.sh/uv/) and Node 20+. No API key is needed until Key Day: with
 `LLM_MODE=fake` the API streams a clearly labelled placeholder answer built from source [1].
 
 ```bash

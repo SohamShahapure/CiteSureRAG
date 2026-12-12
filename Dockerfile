@@ -2,7 +2,7 @@
 # the search models run on ONNX Runtime, so the image is small and the API needs about 300-400 MB of memory.
 # Build:  docker build -t citesure .
 # Run:    docker run -p 7860:7860 --env-file .env citesure
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 PYTHONUTF8=1 \
     UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
